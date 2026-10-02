@@ -1,8 +1,8 @@
 'use client'
 
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
-import { useEffect, useMemo, useState } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
+import { useEffect, useMemo, useOptimistic, useState, useTransition } from 'react'
 import { NewChat } from './NewChat'
 import { Avatar } from './Avatar'
 import { formatChatListTimestamp } from '@/lib/date'
@@ -26,6 +26,10 @@ export function ChatSidebar({
   currentUserId: string
 }) {
   const pathname = usePathname()
+  const router = useRouter()
+  const [, startTransition] = useTransition()
+  // Highlights the clicked chat immediately; reverts to the real pathname once the transition settles.
+  const [optimisticPath, setOptimisticPath] = useOptimistic(pathname)
   const [search, setSearch] = useState('')
   const [supabase] = useState(() => createClient())
   const [chats, setChats] = useState(initialChats)
@@ -100,7 +104,8 @@ export function ChatSidebar({
           </p>
         )}
         {filteredChats.map(chat => {
-          const isActive = pathname === `/chat/${chat.conversation_id}`
+          const href = `/chat/${chat.conversation_id}`
+          const isActive = optimisticPath === href
           const truncatedMessage = chat.last_message 
             ? (chat.last_message.length > 30 ? chat.last_message.substring(0, 30) + '...' : chat.last_message)
             : 'No messages yet'
@@ -108,7 +113,16 @@ export function ChatSidebar({
           return (
             <Link 
               key={chat.conversation_id} 
-              href={`/chat/${chat.conversation_id}`}
+              href={href}
+              onClick={event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+                event.preventDefault()
+                if (pathname === href) return
+                startTransition(() => {
+                  setOptimisticPath(href)
+                  router.push(href)
+                })
+              }}
               aria-current={isActive ? 'page' : undefined}
               className={`flex items-center gap-3 rounded-xl px-3 py-3 transition-colors ${
                 isActive
