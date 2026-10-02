@@ -4,14 +4,14 @@ A WhatsApp Web-style 1-on-1 chat app. UI text is in Indonesian.
 
 ## 1. Stack and infrastructure
 
-| Piece | Why |
-|---|---|
-| **Next.js (App Router)** | Server Components and Server Actions for data fetching and auth, client components only where interactivity is needed. |
-| **Supabase** (Postgres + Auth + RLS + Realtime) | One free service for database, login and live updates. Row Level Security is enforced in the database, so data stays protected even if someone calls the API directly and skips the UI. |
-| **Vercel** | Free tier and the smoothest hosting for Next.js. |
-| **Tailwind CSS v4** | Utility styling with a black/white/gray brand palette. |
-| **Light/dark theme** | Small custom implementation (`ThemeProvider`, `ThemeToggle`, an inline script in `src/lib/theme-script.ts` that sets the theme before first paint). It replaced `next-themes`, which is not a dependency. |
-| **Keep-alive cron** | `vercel.json` calls `/api/health` daily. It runs a trivial `select` on `profiles`, which prevents the free Supabase project from pausing after inactivity. |
+| Piece                                           | Why                                                                                                                                                                                                       |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Next.js (App Router)**                        | Server Components and Server Actions for data fetching and auth, client components only where interactivity is needed.                                                                                    |
+| **Supabase** (Postgres + Auth + RLS + Realtime) | One free service for database, login and live updates. Row Level Security is enforced in the database, so data stays protected even if someone calls the API directly and skips the UI.                   |
+| **Vercel**                                      | Free tier and the smoothest hosting for Next.js.                                                                                                                                                          |
+| **Tailwind CSS v4**                             | Utility styling with a black/white/gray brand palette.                                                                                                                                                    |
+| **Light/dark theme**                            | Small custom implementation (`ThemeProvider`, `ThemeToggle`, an inline script in `src/lib/theme-script.ts` that sets the theme before first paint). It replaced `next-themes`, which is not a dependency. |
+| **Keep-alive cron**                             | `vercel.json` calls `/api/health` daily. It runs a trivial `select` on `profiles`, which prevents the free Supabase project from pausing after inactivity.                                                |
 
 ## 2. Run locally
 
@@ -32,22 +32,26 @@ A WhatsApp Web-style 1-on-1 chat app. UI text is in Indonesian.
 ### Tables (`sql/schema.sql`, plus one column from `sql/chat_list.sql`)
 
 **`profiles`**: one row per user, created by a trigger.
+
 - `id` uuid PK, references `auth.users(id)` (cascade delete)
 - `name` text, defaults to `raw_user_meta_data.name` or the part of the email before `@`
 - `email` text
 - `created_at` timestamptz
 
 **`conversations`**: a 1-on-1 chat.
+
 - `id` uuid PK
 - `created_at` timestamptz
 
 **`conversation_members`**: who is in which conversation.
+
 - `conversation_id` uuid, references `conversations` (cascade)
 - `user_id` uuid, references `profiles` (cascade)
 - PK `(conversation_id, user_id)`
 - `last_read_at` timestamptz, default `-infinity` (added by `chat_list.sql`). Messages from the other user newer than this count as unread.
 
 **`messages`**
+
 - `id` uuid PK
 - `conversation_id` uuid, references `conversations` (cascade)
 - `sender_id` uuid, references `profiles` (cascade)
@@ -57,32 +61,34 @@ A WhatsApp Web-style 1-on-1 chat app. UI text is in Indonesian.
 
 ### Functions
 
-| Function | Security | What it does |
-|---|---|---|
-| `handle_new_user()` | trigger, definer | Inserts the `profiles` row when an `auth.users` row is created. |
-| `is_member(conv)` | definer, stable | True if the current user is a member of `conv`. Used by RLS policies; definer avoids recursive policies. |
-| `start_chat(other_user)` | definer | Returns the existing 1-on-1 conversation with `other_user`, or creates the conversation and both memberships. Rejects unauthenticated calls, chatting with yourself, and unknown users. |
-| `mark_read(conv)` | definer | Sets `last_read_at = now()` on the caller's own membership row. |
-| `get_my_chats()` | **invoker**, stable | Returns for each of my conversations: `conversation_id`, `partner_id`, `partner_name`, `partner_email`, `last_message`, `last_message_at`, `unread_count`, newest first. Only conversations with at least one message are returned. |
+| Function                 | Security            | What it does                                                                                                                                                                                                                        |
+| ------------------------ | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `handle_new_user()`      | trigger, definer    | Inserts the `profiles` row when an `auth.users` row is created.                                                                                                                                                                     |
+| `is_member(conv)`        | definer, stable     | True if the current user is a member of `conv`. Used by RLS policies; definer avoids recursive policies.                                                                                                                            |
+| `start_chat(other_user)` | definer             | Returns the existing 1-on-1 conversation with `other_user`, or creates the conversation and both memberships. Rejects unauthenticated calls, chatting with yourself, and unknown users.                                             |
+| `mark_read(conv)`        | definer             | Sets `last_read_at = now()` on the caller's own membership row.                                                                                                                                                                     |
+| `get_my_chats()`         | **invoker**, stable | Returns for each of my conversations: `conversation_id`, `partner_id`, `partner_name`, `partner_email`, `last_message`, `last_message_at`, `unread_count`, newest first. Only conversations with at least one message are returned. |
 
 `messages` is added to the `supabase_realtime` publication.
 
 ## 4. Security
 
 **RLS is enabled on all four tables.**
+
 - `profiles`: any logged-in user can `select` (needed for the new-chat picker).
 - `conversations` and `conversation_members`: `select` only if `is_member(...)`.
 - `messages`: `select` only in conversations you belong to; `insert` only with `sender_id = auth.uid()` and `is_member(conversation_id)`.
 - There are no `insert`/`update`/`delete` policies for the other cases, so those are denied by default. Messages cannot be edited or deleted, and conversations/memberships cannot be written directly.
 
 **Why `start_chat` and `mark_read` are `security definer` RPCs.**
+
 - Creating a conversation needs to write to several tables that clients cannot write to. `start_chat` does that in one controlled step, so a user can only create conversations they are part of.
 - `mark_read` updates only the row where `user_id = auth.uid()` and always uses `now()`. A user cannot mark someone else's membership as read or set an arbitrary timestamp to fake read status.
 - Both use `set search_path = ''`, and `execute` is revoked from `public` and `anon` and granted to `authenticated` only.
 
 **Keys.** Only the publishable key is used in the browser and on the server. No service-role key is used anywhere. Never commit `.env.local`.
 
-**Testing RLS** in the SQL Editor (replace the UUID with a user who is *not* in the conversation):
+**Testing RLS** in the SQL Editor (replace the UUID with a user who is _not_ in the conversation):
 
 ```sql
 begin;
@@ -102,7 +108,8 @@ rollback;
 
 ## 6. AI tools used
 
-TODO: fill in
+- **Claude (chat)**: used to design the database schema and RLS policies, plan the feature breakdown into build steps, write the prompts given to GitHub Copilot, and debug issues along the way.
+- **GitHub Copilot (VS Code)**: used to generate and edit the actual Next.js/TypeScript code from the prompts above, one feature at a time (auth, chat logic, chat list, styling, header, unread badges).
 
 ## 7. Unfinished / not built
 
