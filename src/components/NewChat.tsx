@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
+import { Avatar } from './Avatar'
 
 type Profile = {
   id: string
@@ -16,22 +17,30 @@ export function NewChat({ currentUserId }: { currentUserId: string }) {
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null)
   const router = useRouter()
-  const supabase = createClient()
+  const [loading, setLoading] = useState(false)
+  const [supabase] = useState(() => createClient())
 
-  async function handleSearch(e: React.FormEvent) {
-    e.preventDefault()
-    if (!search.trim()) return
-
-    const { data } = await supabase
+  async function openDialog() {
+    setOpen(true)
+    setSearch('')
+    setSelectedProfileId(null)
+    setLoading(true)
+    const { data, error } = await supabase
       .from('profiles')
       .select('id, name, email')
       .neq('id', currentUserId)
-      .or(`name.ilike.%${search}%,email.ilike.%${search}%`)
-      .limit(10)
-    
-    if (data) setProfiles(data)
+      .order('name')
+    if (error) console.error(error)
+    setProfiles(data ?? [])
+    setLoading(false)
   }
 
+  const query = search.trim().toLowerCase()
+  const visibleProfiles = query
+    ? profiles.filter(
+        p => p.name.toLowerCase().includes(query) || p.email.toLowerCase().includes(query)
+      )
+    : profiles
   async function startChat(otherUserId: string) {
     const { data, error } = await supabase.rpc('start_chat', { other_user: otherUserId })
     if (data) {
@@ -46,7 +55,7 @@ export function NewChat({ currentUserId }: { currentUserId: string }) {
     <div>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={openDialog}
         className="shrink-0 whitespace-nowrap rounded-lg bg-black px-4 py-2 text-sm font-bold text-white transition hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black dark:bg-white dark:text-black dark:hover:bg-neutral-200 dark:focus-visible:outline-white"
       >
         + Chat baru
@@ -70,52 +79,50 @@ export function NewChat({ currentUserId }: { currentUserId: string }) {
                 Tutup
               </button>
             </div>
-            <form onSubmit={handleSearch} className="flex gap-2">
-              <input
-                type="search"
-                placeholder="Cari nama atau email"
-                aria-label="Cari pengguna berdasarkan nama atau email"
-                value={search}
-                onChange={e => {
-                  setSearch(e.target.value)
-                  setSelectedProfileId(null)
-                }}
-                required
-                className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm text-black outline-none focus:border-black focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-black dark:text-white dark:focus:border-white dark:focus:ring-neutral-700"
-              />
-              <button
-                type="submit"
-                className="rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-semibold transition hover:bg-neutral-100 focus-visible:outline-2 focus-visible:outline-black dark:border-neutral-700 dark:hover:bg-neutral-900 dark:focus-visible:outline-white"
-              >
-                Cari
-              </button>
-            </form>
+            <input
+              type="search"
+              placeholder="Cari nama atau email"
+              aria-label="Cari pengguna berdasarkan nama atau email"
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-sm text-black outline-none focus:border-black focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-black dark:text-white dark:focus:border-white dark:focus:ring-neutral-700"
+            />
 
-            <ul className="mt-4 max-h-72 space-y-1 overflow-y-auto">
-              {profiles.map(profile => (
-                <li key={profile.id}>
-                  <button
-                    type="button"
-                    aria-pressed={selectedProfileId === profile.id}
-                    onClick={() => setSelectedProfileId(profile.id)}
-                    className={`flex w-full items-center justify-between rounded-lg px-3 py-3 text-left transition ${
-                      selectedProfileId === profile.id
-                        ? 'bg-neutral-200 dark:bg-neutral-800'
-                        : 'hover:bg-neutral-100 dark:hover:bg-neutral-900'
-                    }`}
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate font-semibold">{profile.name}</span>
-                      <span className="block truncate text-sm text-neutral-500 dark:text-neutral-400">{profile.email}</span>
-                    </span>
-                    {selectedProfileId === profile.id && (
-                      <span className="ml-3 text-xs font-bold">Dipilih</span>
-                    )}
-                  </button>
+            <ul role="radiogroup" aria-label="Pilih pengguna" className="mt-4 max-h-72 space-y-2 overflow-y-auto">
+              {visibleProfiles.map(profile => {
+                const selected = selectedProfileId === profile.id
+                return (
+                  <li key={profile.id}>
+                    <label
+                      className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-3 transition ${
+                        selected
+                          ? 'border-black bg-neutral-100 dark:border-white dark:bg-neutral-900'
+                          : 'border-transparent hover:bg-neutral-100 dark:hover:bg-neutral-900'
+                      }`}
+                    >
+                      <Avatar name={profile.name} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-bold">{profile.name}</span>
+                        <span className="block truncate text-sm text-neutral-500 dark:text-neutral-400">{profile.email}</span>
+                      </span>
+                      <input
+                        type="radio"
+                        name="new-chat-user"
+                        value={profile.id}
+                        checked={selected}
+                        onChange={() => setSelectedProfileId(profile.id)}
+                        className="size-5 shrink-0 accent-black dark:accent-white"
+                      />
+                    </label>
+                  </li>
+                )
+              })}
+              {visibleProfiles.length === 0 && (
+                <li className="px-3 py-4 text-center text-sm text-neutral-500 dark:text-neutral-400">
+                  {loading ? 'Memuat...' : 'Pengguna tidak ditemukan'}
                 </li>
-              ))}
+              )}
             </ul>
-
             <button
               type="button"
               disabled={!selectedProfileId}

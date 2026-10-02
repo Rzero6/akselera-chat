@@ -105,6 +105,10 @@ rollback;
 - **A conversation appears in the sidebar only after its first message.** Starting a chat with nobody-said-anything-yet does not create an empty entry.
 - **Unread counts are derived**, not stored per message: the count of messages from the other user with `created_at > last_read_at`.
 - **Realtime is implemented.** The open chat subscribes to new `messages` inserts (filtered by conversation) and the sidebar subscribes to inserts to refresh the list and badges. Realtime respects RLS. When a message arrives in the chat that is open, `mark_read` is called so no badge appears.
+- **Fast chat switching.** Sidebar items are `next/link` links (client-side navigation and prefetching). Clicking one highlights it immediately via `useTransition` + `useOptimistic`, and `chat/[id]/loading.tsx` shows a skeleton while messages load. `mark_read` is fire-and-forget from an effect after the chat mounts, so it never blocks opening a chat.
+- **Login form.** Pill-style inputs with a clear (x) button per field and a show/hide password toggle. The "Masuk" button is disabled with a spinner while the request is in flight (`useFormStatus`). After a failed login the typed email and password are kept and only "Email atau password salah" is shown.
+- **Logout confirmation.** "Keluar" in the user menu opens a "Yakin ingin keluar?" dialog (Batal / Keluar); the existing logout action only runs on confirm.
+- **New chat dialog.** Opening "+ Chat baru" loads all other users right away (RLS already lets any logged-in user read profiles). The search box filters that list client-side; each row has an avatar, name, email and a radio button, and "Mulai chat" calls `start_chat`.
 
 ## 6. AI tools used
 
