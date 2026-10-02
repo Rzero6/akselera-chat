@@ -1,36 +1,116 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+﻿# Akselera Chat
 
-## Getting Started
+A WhatsApp Web-style 1-on-1 chat app. UI text is in Indonesian.
 
-First, run the development server:
+## 1. Stack and infrastructure
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+| Piece | Why |
+|---|---|
+| **Next.js (App Router)** | Server Components and Server Actions for data fetching and auth, client components only where interactivity is needed. |
+| **Supabase** (Postgres + Auth + RLS + Realtime) | One free service for database, login and live updates. Row Level Security is enforced in the database, so data stays protected even if someone calls the API directly and skips the UI. |
+| **Vercel** | Free tier and the smoothest hosting for Next.js. |
+| **Tailwind CSS v4** | Utility styling with a black/white/gray brand palette. |
+| **Light/dark theme** | Small custom implementation (`ThemeProvider`, `ThemeToggle`, an inline script in `src/lib/theme-script.ts` that sets the theme before first paint). It replaced `next-themes`, which is not a dependency. |
+| **Keep-alive cron** | `vercel.json` calls `/api/health` daily. It runs a trivial `select` on `profiles`, which prevents the free Supabase project from pausing after inactivity. |
+
+## 2. Run locally
+
+1. Clone the repo and run `npm install`.
+2. Create a project at [supabase.com](https://supabase.com).
+3. In **SQL Editor**, run these files **in this order**:
+   1. `sql/schema.sql`
+   2. `sql/chat_list.sql`
+4. In **Authentication > Providers > Email**, turn **off** "Confirm email".
+5. In **Authentication > Users**, create a few users (a profile row is created automatically by a trigger).
+6. Copy `.env.example` to `.env.local` and fill in:
+   - `NEXT_PUBLIC_SUPABASE_URL`: the base project URL, e.g. `https://<project-ref>.supabase.co` (without `/rest/v1`).
+   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: the publishable (anon) key.
+7. `npm run dev`, then open <http://localhost:3000>.
+
+## 3. Database structure
+
+### Tables (`sql/schema.sql`, plus one column from `sql/chat_list.sql`)
+
+**`profiles`**: one row per user, created by a trigger.
+- `id` uuid PK, references `auth.users(id)` (cascade delete)
+- `name` text, defaults to `raw_user_meta_data.name` or the part of the email before `@`
+- `email` text
+- `created_at` timestamptz
+
+**`conversations`**: a 1-on-1 chat.
+- `id` uuid PK
+- `created_at` timestamptz
+
+**`conversation_members`**: who is in which conversation.
+- `conversation_id` uuid, references `conversations` (cascade)
+- `user_id` uuid, references `profiles` (cascade)
+- PK `(conversation_id, user_id)`
+- `last_read_at` timestamptz, default `-infinity` (added by `chat_list.sql`). Messages from the other user newer than this count as unread.
+
+**`messages`**
+- `id` uuid PK
+- `conversation_id` uuid, references `conversations` (cascade)
+- `sender_id` uuid, references `profiles` (cascade)
+- `content` text, not blank and at most 4000 characters (check constraint)
+- `created_at` timestamptz
+- Indexes: `messages(conversation_id, created_at desc)` and `conversation_members(user_id)`.
+
+### Functions
+
+| Function | Security | What it does |
+|---|---|---|
+| `handle_new_user()` | trigger, definer | Inserts the `profiles` row when an `auth.users` row is created. |
+| `is_member(conv)` | definer, stable | True if the current user is a member of `conv`. Used by RLS policies; definer avoids recursive policies. |
+| `start_chat(other_user)` | definer | Returns the existing 1-on-1 conversation with `other_user`, or creates the conversation and both memberships. Rejects unauthenticated calls, chatting with yourself, and unknown users. |
+| `mark_read(conv)` | definer | Sets `last_read_at = now()` on the caller's own membership row. |
+| `get_my_chats()` | **invoker**, stable | Returns for each of my conversations: `conversation_id`, `partner_id`, `partner_name`, `partner_email`, `last_message`, `last_message_at`, `unread_count`, newest first. Only conversations with at least one message are returned. |
+
+`messages` is added to the `supabase_realtime` publication.
+
+## 4. Security
+
+**RLS is enabled on all four tables.**
+- `profiles`: any logged-in user can `select` (needed for the new-chat picker).
+- `conversations` and `conversation_members`: `select` only if `is_member(...)`.
+- `messages`: `select` only in conversations you belong to; `insert` only with `sender_id = auth.uid()` and `is_member(conversation_id)`.
+- There are no `insert`/`update`/`delete` policies for the other cases, so those are denied by default. Messages cannot be edited or deleted, and conversations/memberships cannot be written directly.
+
+**Why `start_chat` and `mark_read` are `security definer` RPCs.**
+- Creating a conversation needs to write to several tables that clients cannot write to. `start_chat` does that in one controlled step, so a user can only create conversations they are part of.
+- `mark_read` updates only the row where `user_id = auth.uid()` and always uses `now()`. A user cannot mark someone else's membership as read or set an arbitrary timestamp to fake read status.
+- Both use `set search_path = ''`, and `execute` is revoked from `public` and `anon` and granted to `authenticated` only.
+
+**Keys.** Only the publishable key is used in the browser and on the server. No service-role key is used anywhere. Never commit `.env.local`.
+
+**Testing RLS** in the SQL Editor (replace the UUID with a user who is *not* in the conversation):
+
+```sql
+begin;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"<other-user-uuid>","role":"authenticated"}', true);
+select * from public.messages;   -- returns 0 rows
+rollback;
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## 5. Design decisions
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- **All logged-in users can see all profiles.** Required for the new-chat picker.
+- **Chat search is client-side.** It filters the chats already loaded in the sidebar; it does not run a new query.
+- **A conversation appears in the sidebar only after its first message.** Starting a chat with nobody-said-anything-yet does not create an empty entry.
+- **Unread counts are derived**, not stored per message: the count of messages from the other user with `created_at > last_read_at`.
+- **Realtime is implemented.** The open chat subscribes to new `messages` inserts (filtered by conversation) and the sidebar subscribes to inserts to refresh the list and badges. Realtime respects RLS. When a message arrives in the chat that is open, `mark_read` is called so no badge appears.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## 6. AI tools used
 
-## Learn More
+TODO: fill in
 
-To learn more about Next.js, take a look at the following resources:
+## 7. Unfinished / not built
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- No rate limiting (message sending, login, `start_chat`).
+- No automated tests and no CI.
+- No versioned migrations: the schema is two plain SQL files run by hand.
+- No online/typing status and no delivery/read receipts shown to the sender (read state is tracked per conversation only).
+- No file or image messages, only text.
+- No group chats, and no message edit/delete.
+- No sign-up page: users are created in the Supabase dashboard.
+- No pagination: all messages in a conversation are loaded at once.
