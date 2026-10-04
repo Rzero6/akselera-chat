@@ -33,14 +33,16 @@ export async function updateSession(request: NextRequest) {
   const { pathname } = request.nextUrl
 
   // Unauthenticated user trying to access a protected route → send to /login
-  if (!user && pathname !== '/login') {
+  const isAuthPage = pathname === '/login' || pathname === '/register'
+
+  if (!user && !isAuthPage) {
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     return NextResponse.redirect(url)
   }
 
-  // Logged-in user visiting /login → send to home
-  if (user && pathname === '/login') {
+  // Logged-in user visiting /login or /register → send to home
+  if (user && isAuthPage) {
     const url = request.nextUrl.clone()
     url.pathname = '/'
     return NextResponse.redirect(url)

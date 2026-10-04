@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation'
+import Link from 'next/link'
 import { createClient } from '@/lib/supabase/server'
 import { Header } from '@/components/Header'
 import { LoginForm } from '@/components/LoginForm'
@@ -41,6 +42,12 @@ export default async function LoginPage({
           <h1 className="mb-7 text-center text-3xl font-bold">Masuk</h1>
 
           <LoginForm action={login} hasError={Boolean(error)} />
+          <p className="mt-5 text-center text-sm text-neutral-600 dark:text-neutral-400">
+            Belum punya akun?{' '}
+            <Link href="/register" className="font-semibold text-black underline underline-offset-4 dark:text-white">
+              Daftar
+            </Link>
+          </p>
         </section>
       </main>
     </div>
