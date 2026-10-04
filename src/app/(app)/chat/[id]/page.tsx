@@ -1,9 +1,9 @@
 import { createClient } from '@/lib/supabase/server'
 import { notFound } from 'next/navigation'
-import { sendMessage } from './actions'
 import { Avatar } from '@/components/Avatar'
 import { MessageList, type ChatMessage } from '@/components/MessageList'
 import { MarkAsRead } from '@/components/MarkAsRead'
+import { SendMessageForm } from '@/components/SendMessageForm'
 
 export default async function ChatPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: conversationId } = await params
@@ -58,24 +58,7 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
         initialMessages={(messages ?? []) as ChatMessage[]}
       />
 
-      <form action={sendMessage} className="flex shrink-0 items-center gap-2 border-t border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-black sm:gap-3 sm:px-6 sm:py-4">
-        <input type="hidden" name="conversation_id" value={conversationId} />
-        <input
-          type="text"
-          name="content"
-          required
-          maxLength={4000}
-          placeholder="Tulis pesan..."
-          aria-label="Tulis pesan"
-          className="min-w-0 flex-1 rounded-full border border-neutral-300 bg-white px-4 py-3 text-sm text-black outline-none transition placeholder:text-neutral-400 focus:border-black focus:ring-2 focus:ring-neutral-300 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-white dark:focus:ring-neutral-700"
-        />
-        <button
-          type="submit"
-          className="shrink-0 rounded-full bg-black px-5 py-3 text-sm font-bold text-white transition hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black dark:bg-white dark:text-black dark:hover:bg-neutral-200 dark:focus-visible:outline-white"
-        >
-          Kirim
-        </button>
-      </form>
+      <SendMessageForm conversationId={conversationId} />
     </div>
   )
 }
